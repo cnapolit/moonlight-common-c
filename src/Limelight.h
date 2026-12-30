@@ -1244,6 +1244,14 @@ void LiRequestIdrFrame(void);
 #define LI_FF_CONTROLLER_TOUCH_EVENTS 0x02 // LiSendControllerTouchEvent() supported
 uint32_t LiGetHostFeatureFlags(void);
 
+// Vibepollo extension (xenstalker02/Vibepollo's microphone passthrough): sends one Opus packet of the client's
+// microphone, mono at 48 kHz (20 ms is usual), as control stream type 0x3003 with a sequence number the host uses to
+// find lost packets. Its decoder uses in-band FEC when the encoder adds it. Hosts take it only on an encrypted control
+// stream; hosts without the extension ignore it. Call it from one thread, while the connection is up, and stop before
+// LiStopConnection(). Returns 0 on success, -1 when the host can't take it (call again only after reconnecting), -2
+// when it wasn't sent.
+int LiSendMicrophoneOpusData(const unsigned char* opusPacket, int length);
+
 #ifdef __cplusplus
 }
 #endif

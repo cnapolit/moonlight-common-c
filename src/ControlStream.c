@@ -126,6 +126,7 @@ static uint64_t intervalStartTimeMs;
 static int lastIntervalLossPercentage;
 static int lastConnectionStatusUpdate;
 static uint32_t currentEnetSequenceNumber;
+static uint16_t microphoneSequenceNumber;
 static uint64_t firstFrameTimeMs;
 
 static LINKED_BLOCKING_QUEUE referenceFrameControlQueue;
@@ -318,6 +319,7 @@ static bool supportsIdrFrameRequest;
 // Initializes the control stream
 int initializeControlStream(void) {
     stopping = false;
+    microphoneSequenceNumber = 0;
     PltCreateEvent(&idrFrameRequiredEvent);
     LbqInitializeLinkedBlockingQueue(&referenceFrameControlQueue, 20);
     LbqInitializeLinkedBlockingQueue(&frameFecStatusQueue, 8); // Limits number of frame status reports per periodic ping interval
@@ -1918,6 +1920,36 @@ int sendInputPacketOnControlStream(unsigned char* data, unsigned int length, uin
     }
 
     return 0;
+}
+
+// Vibepollo extension: one Opus packet of the client's microphone, [seq_hi, seq_lo, channels = 1, flags = 0] and
+// the packet, unreliable on a channel of its own so a retransmitted reliable message never holds it back.
+int LiSendMicrophoneOpusData(const unsigned char* opusPacket, int length) {
+    uint8_t payload[4 + 1275];
+    bool connected;
+
+    if (AppVersionQuad[0] < 5 || !IS_SUNSHINE() || !(EncryptionFeaturesEnabled & SS_ENC_CONTROL_V2)) {
+        return -1;
+    }
+    if (opusPacket == NULL || length <= 0 || length > 1275) {
+        return -2;
+    }
+
+    PltLockMutex(&enetMutex);
+    connected = !stopping && peer != NULL && peer->state == ENET_PEER_STATE_CONNECTED;
+    PltUnlockMutex(&enetMutex);
+    if (!connected) {
+        return -2;
+    }
+
+    payload[0] = (uint8_t)(microphoneSequenceNumber >> 8);
+    payload[1] = (uint8_t)microphoneSequenceNumber;
+    payload[2] = 1;
+    payload[3] = 0;
+    memcpy(&payload[4], opusPacket, (size_t)length);
+    microphoneSequenceNumber++;
+
+    return sendMessageAndForget(0x3003, (unsigned int)(4 + length), payload, CTRL_CHANNEL_MICROPHONE, 0, false) ? 0 : -2;
 }
 
 // Called by the input stream to flush queued packets before a batching wait
